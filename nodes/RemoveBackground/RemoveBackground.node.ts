@@ -84,14 +84,20 @@ async function call(
 }
 
 function baseName(name: string | undefined): string {
-	const last = (name ?? '').split(/[/?#]/).filter(Boolean).pop() ?? '';
-	let decoded = last;
+	const withoutQuery = (name ?? '').split(/[?#]/)[0] ?? '';
+	let decoded = withoutQuery;
 	try {
-		decoded = decodeURIComponent(last);
+		decoded = decodeURIComponent(withoutQuery);
 	} catch {
-		// Keep the raw segment when it isn't valid percent-encoding.
+		// Keep raw value when percent-encoding is malformed.
 	}
-	return decoded.replace(/\.[^.]+$/, '') || 'image';
+	const lastSegment = decoded.split(/[/\\]/).filter(Boolean).pop() ?? '';
+	const stem = lastSegment.replace(/\.[^.]+$/, '');
+	const safe = stem
+		.replace(/[^A-Za-z0-9._-]/g, '_')
+		.replace(/^\.+/, '')
+		.replace(/\.\.+/g, '_');
+	return safe || 'image';
 }
 
 async function removeBackground(ctx: IExecuteFunctions, i: number): Promise<INodeExecutionData> {
@@ -166,8 +172,12 @@ async function waitForResult(
 	i: number,
 	jobId: string,
 ): Promise<IN8nHttpFullResponse> {
+	const trimmedJobId = jobId.trim();
+	if (!trimmedJobId || trimmedJobId === '.' || trimmedJobId === '..' || /[/\\?#]/.test(trimmedJobId)) {
+		throw new NodeOperationError(ctx.getNode(), 'The API returned an invalid job id', { itemIndex: i });
+	}
 	// Job URLs are built from the id, not taken from the response, so the API key only goes to BASE_URL.
-	const jobUrl = `${BASE_URL}/v1/jobs/${encodeURIComponent(jobId)}`;
+	const jobUrl = `${BASE_URL}/v1/jobs/${encodeURIComponent(trimmedJobId)}`;
 	for (let attempt = 0; attempt < POLL_ATTEMPTS; attempt++) {
 		await sleep(POLL_INTERVAL_MS);
 		const status = parseJson((await call(ctx, i, { method: 'GET', url: jobUrl })).body);
